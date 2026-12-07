@@ -1,21 +1,27 @@
-// Voice input for Isbell: a recording in, its transcript and the transcript tidied out. Reached only
-// through the host's reverse proxy (isbell.fmap.dev/voice), so it needs no CORS. No auth, and loose
-// limits: 20 recordings a minute and 60 minutes a day for each client; a recording is five minutes
-// and 10 MB at most.
+// Voice for Isbell. Reached only through the host's reverse proxy (isbell.fmap.dev/voice), so it needs
+// no CORS. Voice input: a recording in, its transcript and the transcript tidied out; no auth, and
+// loose limits: 20 recordings a minute and 60 minutes a day for each client, a recording five minutes
+// and 10 MB at most. Calls: live speech to text and text to speech, for those given a token.
 
 import { serve } from '@hono/node-server'
+import { createNodeWebSocket } from '@hono/node-ws'
 import { type Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
 import { rateLimiter } from 'hono-rate-limiter'
 import { AudioError, MAX_SECONDS, toMp3 } from './audio.ts'
-import { polish, transcribe } from './dashscope.ts'
+import { polish, synthesize, transcribe } from './dashscope.ts'
+import { canListen, relayListen } from './listen.ts'
 import { DAILY_SECONDS, take } from './quota.ts'
+import { requireCaller } from './tokens.ts'
 
 // Five minutes recorded as a browser does, aac on Safari at the most, stay under this.
 const MAX_BYTES = 10 * 1024 * 1024
+// The app speaks a reply a sentence at a time.
+const MAX_SPOKEN = 500
 
 const app = new Hono()
+const { upgradeWebSocket, injectWebSocket } = createNodeWebSocket({ app })
 
 // The client, as the reverse proxy saw it.
 const client = (c: Context) => c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'local'
@@ -52,12 +58,30 @@ app.post(
   },
 )
 
+app.post('/v1/speak', requireCaller, async c => {
+  const { text } = await c.req.json<{ text?: unknown }>()
+  if (typeof text !== 'string' || !text.trim()) return c.json({ error: 'no text' }, 400)
+  if (text.length > MAX_SPOKEN) return c.json({ error: `the text is over ${MAX_SPOKEN} characters` }, 400)
+  const mp3 = await synthesize(text)
+  console.log(`speak ${c.get('caller')}: ${text.length} characters`)
+  return c.body(mp3, 200, { 'content-type': 'audio/mpeg' })
+})
+
+app.get(
+  '/v1/listen',
+  requireCaller,
+  async (c, next) => (canListen ? next() : c.json({ error: 'listening is not set up' }, 503)),
+  upgradeWebSocket(c => relayListen(c.get('caller'))),
+)
+
 app.onError((err, c) => {
   console.error(err)
   if (err instanceof HTTPException) return err.getResponse()
   if (err instanceof AudioError) return c.json({ error: 'the recording could not be read' }, 400)
+  // A body that is not JSON, where JSON is asked for.
+  if (err instanceof SyntaxError) return c.json({ error: 'the body is not JSON' }, 400)
   return c.json({ error: err.message }, 502)
 })
 
 const port = Number(process.env.PORT ?? 8080)
-serve({ fetch: app.fetch, port }, () => console.log(`voice on :${port}`))
+injectWebSocket(serve({ fetch: app.fetch, port }, () => console.log(`voice on :${port}`)))

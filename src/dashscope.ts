@@ -1,4 +1,4 @@
-// The two DashScope calls: speech to text, and tidying the text.
+// The DashScope calls on the Token Plan: speech to text, tidying the text, and text to speech.
 
 import { POLISH_PROMPT } from './prompt.ts'
 
@@ -11,6 +11,9 @@ export class UpstreamError extends Error {}
 
 type AsrReply = { output?: { text?: string } }
 type ChatReply = { choices?: { message?: { content?: string } }[] }
+type TtsReply = { output?: { audio?: { url?: string } } }
+
+const VOICE = process.env.TTS_VOICE ?? 'longanlingxin'
 
 export async function transcribe(mp3: Buffer): Promise<string> {
   const reply = await post<AsrReply>('/api/v1/services/aigc/multimodal-generation/generation', {
@@ -48,6 +51,19 @@ export async function polish(raw: string): Promise<string> {
   const text = reply.choices?.[0]?.message?.content?.trim()
   if (!text) throw new UpstreamError('the polish reply has no content')
   return text
+}
+
+/** `text` spoken, as mp3. DashScope leaves it at a plain-http address, which the app may not fetch. */
+export async function synthesize(text: string): Promise<ArrayBuffer> {
+  const reply = await post<TtsReply>('/api/v1/services/audio/tts/SpeechSynthesizer', {
+    model: 'qwen-audio-3.0-tts-plus',
+    input: { text, voice: VOICE, format: 'mp3' },
+  })
+  const url = reply.output?.audio?.url
+  if (!url) throw new UpstreamError('the TTS reply has no output.audio.url')
+  const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) })
+  if (!res.ok) throw new UpstreamError(`the TTS audio ${res.status}`)
+  return res.arrayBuffer()
 }
 
 // Five minutes of speech take a while to hear, and their transcript a while to tidy.
