@@ -59,7 +59,12 @@ app.post(
 )
 
 app.post('/v1/speak', requireCaller, async c => {
-  const { text } = await c.req.json<{ text?: unknown }>()
+  const body = await c.req.json<{ text?: unknown }>().catch((err: unknown) => {
+    if (err instanceof SyntaxError) return undefined
+    throw err
+  })
+  if (!body) return c.json({ error: 'the body is not JSON' }, 400)
+  const { text } = body
   if (typeof text !== 'string' || !text.trim()) return c.json({ error: 'no text' }, 400)
   if (text.length > MAX_SPOKEN) return c.json({ error: `the text is over ${MAX_SPOKEN} characters` }, 400)
   const mp3 = await synthesize(text)
@@ -78,8 +83,6 @@ app.onError((err, c) => {
   console.error(err)
   if (err instanceof HTTPException) return err.getResponse()
   if (err instanceof AudioError) return c.json({ error: 'the recording could not be read' }, 400)
-  // A body that is not JSON, where JSON is asked for.
-  if (err instanceof SyntaxError) return c.json({ error: 'the body is not JSON' }, 400)
   return c.json({ error: err.message }, 502)
 })
 

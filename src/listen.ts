@@ -19,7 +19,7 @@ const FINISH_MS = 15_000
 export const canListen = !!KEY
 
 /** What the app is told, as JSON text. */
-export type Told =
+type Told =
   | { type: 'ready' }
   | { type: 'sentence'; id: number; text: string; final: boolean }
   | { type: 'error'; message: string }
@@ -44,7 +44,7 @@ function eventOf(text: string): Event | undefined {
   return typeof value?.header?.event === 'string' ? value : undefined
 }
 
-const finishing = (text: string) => (json(text) as { type?: unknown } | undefined)?.type === 'finish'
+const isFinish = (text: string) => (json(text) as { type?: unknown } | undefined)?.type === 'finish'
 
 /** Relays one listening for `caller`: the task starts when the app's socket opens. */
 export function relayListen(caller: string): WSEvents {
@@ -135,7 +135,7 @@ function open(app: WSContext, caller: string) {
         if (state === 'running' && data instanceof ArrayBuffer) upstream.send(data)
         return
       }
-      if (!finishing(data)) return
+      if (!isFinish(data)) return
       if (state !== 'running') return end()
       state = 'finishing'
       clearTimeout(timer)
