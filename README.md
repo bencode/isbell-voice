@@ -34,8 +34,8 @@ curl -F audio=@sample.webm localhost:8080/v1/transcribe
 
 ## Deploy
 
-The service is deployed on skylab's `i`, in `/root/repos/isbell-voice`.
+The service is deployed on skylab's `y`, in `/root/repos/isbell-voice`. A second one on `i` serves `isbell-next.fmap.dev`.
 1. Write `.env` by hand on the server.
 2. Run `docker compose up -d --build`.
 
-The container listens on `172.17.0.1:5803`, the Docker bridge only. Caddy routes `isbell.fmap.dev/voice/*` to it, using `handle_path` so the `/voice` prefix is stripped.
+The container listens on `172.17.0.1:5803`, the Docker bridge only. Caddy routes `isbell.fmap.cn/voice/*` to it and strips the `/voice` prefix; `isbell.fmap.dev`, on `i`, passes its requests on to `isbell.fmap.cn`.
